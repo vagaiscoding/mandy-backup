@@ -398,8 +398,14 @@ pub fn precompile(paths: Vec<PathBuf>, jobs: Option<usize>) -> Result<()> {
     let cfg = leonida_core::Config::load()?;
     leonida_hle::modules::d3d12x::use_shader_cache(cfg.cache_subdir("shaders")?);
     let paths = crate::default_paths(paths)?;
-    let threads =
-        jobs.unwrap_or_else(|| std::thread::available_parallelism().map_or(4, |n| n.get()));
+    // The NVIDIA launcher sets this only during a low-RAM precompile; explicit `--jobs` takes precedence.
+    let threads = jobs
+        .or_else(|| {
+            std::env::var("LEONIDA_INTERNAL_PRECOMPILE_JOBS")
+                .ok()
+                .and_then(|n| n.trim().parse::<usize>().ok())
+        })
+        .unwrap_or_else(|| std::thread::available_parallelism().map_or(4, |n| n.get()));
     let started = std::time::Instant::now();
     let seen = Mutex::new(HashSet::new());
     let done = AtomicUsize::new(0);
