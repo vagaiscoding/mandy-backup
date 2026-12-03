@@ -12,6 +12,8 @@
 <h4 align="center">Grand Theft Auto VI (Xbox Series) running on Windows, from your own copy.
 </h4>
 
+<p align="center"><strong>No game files are included. Users must provide their own game files, manually dumped from an Xbox they own, with the files already readable on disk.</strong></p>
+
 <p align="center">
   <a href="docs/i18n/README.md">Other languages</a> |
   <a href="#where-it-stands">Status</a> |
@@ -35,11 +37,10 @@ game's shaders itself: you need neither the large shader and asset build nor the
 [*The rest of the repository*](#the-rest-of-the-repository).
 
 > [!IMPORTANT]
-> This repository **does not provide or contain any game files, keys or an executable**, and it does not explain how to get them.
-> To use it, you must supply your own game files, manually dumped from an Xbox you own, with the files already
-> readable on disk. Nothing here decrypts or works around any protection,
-> and nothing goes online. Everything it creates (translated shaders, caches, extracted assets and your saves) comes
-> from your game and stays on your PC. Never share those files.
+> This repository does not contain keys or an executable, and it does not explain how to get them. Your files must
+> already be readable on disk. Nothing here decrypts or works around any protection, and nothing goes online.
+> Everything it creates (translated shaders, caches, extracted assets and your saves) comes from your game and
+> stays on your PC. Never share those files.
 
 Discord: https://discord.gg/GrandTheftPC · Telegram: https://t.me/mandyport
 
