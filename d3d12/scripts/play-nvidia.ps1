@@ -47,8 +47,9 @@
 #                  2560x1440 output), by how long its frames take (LEONIDA_RENDER_SCALE_MIN, the loader's hooks.rs).
 #                  Series X, same save, RTX 4060 Ti, frame generation off (2026-11-29): -Lowest 1080 57.0 and 59.6 ms
 #                  a frame (median, two series) against 66.0 and 67.9 at -Resolution 1440; the frames sat at 1080.
-# -Adapter         on a PC with more than one card, the one to use: part of its name (-Adapter 5060) or its index
-#                  (-Adapter '#1'). Default: Windows' default card.
+# -Adapter         on a PC with more than one card, the one to use: part of its name (-Adapter 5070) or its index
+#                  (-Adapter '#1'). A name fragment also selects that card's VRAM budget; an unmatched/index selector
+#                  uses conservative memory safeguards. Default: Windows' default card.
 # -Build           target\diag (the default, the build all measurements are of) or target\release
 # -DlssDir         the folder with nvngx_dlss.dll, if not nvidia-sdk\DLSS\lib\Windows_x86_64\rel
 # -StreamlineDir   the folder with sl.interposer.dll (frame generation), if not nvidia-sdk\Streamline\bin\x64
@@ -387,28 +388,50 @@ $settings = @{
     LEONIDA_SECTION_MB = '16'
 }
 # The card's own memory, from its driver's key (HardwareInformation.qwMemorySize, 64-bit; Win32_VideoController's
-# AdapterRAM stops at 4 GB), the largest adapter's; 0 when unknown.
+# AdapterRAM stops at 4 GB). With -Adapter, match the selected name; otherwise keep the largest-adapter fallback.
 $vram = 0
+$adapterVram = @()
+$adapterVramUnknown = $false
 # A size is an integer (REG_QWORD, REG_DWORD) or exactly eight little-endian bytes (REG_BINARY, as some drivers write
 # it), the launcher's card_memory too: anything else (a shorter or longer array, a string) is no size. Each adapter is
 # read in its own try and the class is listed without stopping at an error, so one unreadable or odd adapter skips
 # that adapter only, never the ones after it.
 foreach ($key in @(Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}' -ErrorAction SilentlyContinue)) {
     try {
-        $q = (Get-ItemProperty $key.PSPath -Name 'HardwareInformation.qwMemorySize' -ErrorAction Stop).'HardwareInformation.qwMemorySize'
+        $driver = Get-ItemProperty $key.PSPath -ErrorAction Stop
+        $q = $driver.'HardwareInformation.qwMemorySize'
         if ($q -is [byte[]]) { $q = if ($q.Length -eq 8) { [BitConverter]::ToUInt64($q, 0) } else { $null } }
         elseif ($q -isnot [int] -and $q -isnot [long] -and $q -isnot [uint32] -and $q -isnot [uint64]) { $q = $null }
-        if ($q -and [uint64]$q -gt $vram) { $vram = [uint64]$q }
+        if ($q -and [uint64]$q -gt 0) {
+            $adapterVram += [pscustomobject]@{ Name = [string]$driver.DriverDesc; Bytes = [uint64]$q }
+            if ([uint64]$q -gt $vram) { $vram = [uint64]$q }
+        }
     } catch { }
+}
+if ($Adapter) {
+    $selectedVram = @($adapterVram | Where-Object { $_.Name -and $_.Name.IndexOf($Adapter, [StringComparison]::OrdinalIgnoreCase) -ge 0 })
+    if ($selectedVram.Count) {
+        # If a short name matches more than one card, use the smaller budget so the guard stays safe.
+        $vram = ($selectedVram | Measure-Object -Property Bytes -Minimum).Minimum
+    } else {
+        # An index such as '#1' cannot be mapped reliably to the registry's adapter keys. Keep the low-memory
+        # safeguards on instead of borrowing another card's larger budget.
+        $vram = 0
+        $adapterVramUnknown = $true
+    }
 }
 # Under 6 GB of it (a 4 GB card) the limits above, measured on large cards, are more than the card has: 1536 MiB of
 # buffer copies and 3 GB of windows on a 3.2 GB budget put 5.5 GB on the card, which the system pages out
-# (GTX 1050 Ti, 2026-11-28). There the runtime sizes the copies to its budget (`shadow.rs` default_card_limits_mb:
+# (GTX 1050 Ti, 2026-11-28). There the runtime sizes the copies to its budget (shadow.rs default_card_limits_mb:
 # 512 MiB) and no windows go to the card: frames steadier, more textures drawn (eyes on the same scenes, not a capture).
-$smallCard = $vram -gt 0 -and $vram -lt 6GB
+$smallCard = $adapterVramUnknown -or ($vram -gt 0 -and $vram -lt 6GB)
 if ($smallCard) {
     $settings.Remove('LEONIDA_CARD_BUFFERS_MB')
-    Write-Host "$([math]::Round($vram / 1GB, 1)) GB of video memory: buffer copies sized by the runtime, no title memory windows in it"
+    if ($adapterVramUnknown) {
+        Write-Host "Could not match -Adapter '$Adapter' to a VRAM value: using runtime-sized buffer copies and no title memory windows"
+    } else {
+        Write-Host "$([math]::Round($vram / 1GB, 1)) GB of video memory: buffer copies sized by the runtime, no title memory windows in it"
+    }
 }
 $console = if ($SeriesX) { 'series-x' } else { 'series-s' }
 # The render scale of each DLSS mode (rendered lines over output lines; the layer picks DLSS's own mode by it).
@@ -724,8 +747,12 @@ if ($rayTracing -and $fgWanted) {
     if ($settings.LEONIDA_FG_WITH_RT -eq '0') {
         Write-Host 'Ray tracing is on and LEONIDA_FG_WITH_RT=0: frame generation is left off.'
         $settings.Remove('LEONIDA_FRAME_GEN'); $settings.Remove('LEONIDA_FSR_FRAMEGEN')
-    } elseif ($settings.LEONIDA_FG_WITH_RT -ne '1' -and $console -eq 'series-x' -and $vram -gt 0 -and $vram -lt 20GB) {
-        Write-Host "Ray tracing on the Series X profile with under 20 GB of video memory: frame generation is left off (it runs out of video memory there after a few minutes); -More @{LEONIDA_FG_WITH_RT='1'} turns it on anyway."
+    } elseif ($settings.LEONIDA_FG_WITH_RT -ne '1' -and $console -eq 'series-x' -and ($adapterVramUnknown -or ($vram -gt 0 -and $vram -lt 20GB))) {
+        if ($adapterVramUnknown) {
+            Write-Host "Could not match -Adapter '$Adapter' to a VRAM value: frame generation with ray tracing is left off on the Series X profile"
+        } else {
+            Write-Host "Ray tracing on the Series X profile with under 20 GB of video memory: frame generation is left off (it runs out of video memory there after a few minutes); -More @{LEONIDA_FG_WITH_RT='1'} turns it on anyway."
+        }
         $settings.Remove('LEONIDA_FRAME_GEN'); $settings.Remove('LEONIDA_FSR_FRAMEGEN')
     } else {
         $settings.LEONIDA_FG_WITH_RT = '1'
