@@ -56,7 +56,8 @@
 # -NoPrecompile    skip shader translation and pipeline warming before starting
 # -PrecompileUsed  translate all shaders and warm only the pipelines earlier runs drew with
 # -PrecompileAll   warm every recorded pipeline, even on a low-memory PC.
-#                  This is the default above 24 GB of RAM; below that, only earlier-drawn pipelines are warmed.
+#                  This is the default above 24 GB of RAM. Below that, only earlier-drawn pipelines are warmed and
+#                  shader translation and pipeline warming use at most two workers. -PrecompileAll still warms all.
 #                  Full warm-up can take an hour or more and use several GB of system RAM and driver cache.
 # -Log             the layer's log goes to a file in %LOCALAPPDATA%\Leonida\logs instead of this window
 # -Capture         F9 in the game saves that frame and the pictures it drew, in %LOCALAPPDATA%\Leonida\captures
@@ -821,7 +822,7 @@ try { $ramBytes = [uint64](Get-CimInstance Win32_ComputerSystem -ErrorAction Sto
 $lowRam = $ramBytes -gt 0 -and $ramBytes -lt 24GB
 $precompileUsedOnly = if ($PSBoundParameters.ContainsKey('PrecompileAll')) { -not $PrecompileAll } else { $PrecompileUsed -or $lowRam }
 if ($lowRam -and -not $PrecompileUsed -and -not $PSBoundParameters.ContainsKey('PrecompileAll') -and -not $NoPrecompile) {
-    Write-Host "$([math]::Round($ramBytes / 1GB, 0)) GB of system RAM: using the smaller shader warm-up; -PrecompileAll forces the full warm-up."
+    Write-Host "$([math]::Round($ramBytes / 1GB, 0)) GB of system RAM: using two workers and the smaller shader warm-up; -PrecompileAll still warms all pipelines."
 }
 $again = @("-Exe '$($Exe -replace "'", "''")'", "-Build $Build")
 foreach ($s in 'NoSmoothMotion', 'MotionBlur', 'NoDlss', 'NoFrameGen', 'SeriesX', 'Quality', 'RayTracing', 'HardwareRT', 'FsrFrameGen', 'NoPrecompile', 'Log', 'Capture', 'Fullscreen') {
@@ -990,6 +991,8 @@ if (-not $NoPrecompile) {
     # Only what the two commands print themselves (their log goes to the error stream: quiet for these, and no
     # redirection of it, which Windows PowerShell 5.1 turns into errors).
     $logWas = $env:LEONIDA_LOG; $env:LEONIDA_LOG = 'error'
+    $precompileJobsWas = $env:LEONIDA_INTERNAL_PRECOMPILE_JOBS
+    if ($lowRam) { $env:LEONIDA_INTERNAL_PRECOMPILE_JOBS = '2' }
     $stopWas = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
     try {
         Write-Host 'Precompiling shaders (minutes the first time, seconds after; -NoPrecompile skips it) ...'
@@ -1063,6 +1066,7 @@ if (-not $NoPrecompile) {
     } finally {
         $ErrorActionPreference = $stopWas
         if ($null -eq $logWas) { Remove-Item Env:LEONIDA_LOG -ErrorAction SilentlyContinue } else { $env:LEONIDA_LOG = $logWas }
+        if ($null -eq $precompileJobsWas) { Remove-Item Env:LEONIDA_INTERNAL_PRECOMPILE_JOBS -ErrorAction SilentlyContinue } else { $env:LEONIDA_INTERNAL_PRECOMPILE_JOBS = $precompileJobsWas }
         Pop-Location
     }
 }
