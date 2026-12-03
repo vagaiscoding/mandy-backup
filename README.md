@@ -35,8 +35,9 @@ game's shaders itself: you need neither the large shader and asset build nor the
 [*The rest of the repository*](#the-rest-of-the-repository).
 
 > [!IMPORTANT]
-> This repository **does not contain the game, keys or an executable**, and it does not explain how to get them. You
-> need your own copy, with its files already readable on disk. Nothing here decrypts or works around any protection,
+> This repository **does not provide or contain any game files, keys or an executable**, and it does not explain how to get them.
+> To use it, you must supply your own game files, manually dumped from an Xbox you own, with the files already
+> readable on disk. Nothing here decrypts or works around any protection,
 > and nothing goes online. Everything it creates (translated shaders, caches, extracted assets and your saves) comes
 > from your game and stays on your PC. Never share those files.
 
