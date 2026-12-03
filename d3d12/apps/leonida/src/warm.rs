@@ -21,6 +21,19 @@ const LONGEST: Duration = Duration::from_secs(180);
 /// As the runs count one that takes long.
 const SLOW_MS: f64 = 1000.0;
 
+/// The launcher can cap precompile concurrency on low-memory PCs.
+/// A command-line `--jobs` value always takes precedence.
+fn jobs_with_fallback(requested: Option<usize>, fallback: usize) -> usize {
+    requested
+        .or_else(|| {
+            std::env::var("LEONIDA_INTERNAL_PRECOMPILE_JOBS")
+                .ok()
+                .and_then(|n| n.trim().parse::<usize>().ok())
+        })
+        .unwrap_or(fallback)
+        .max(1)
+}
+
 fn folder() -> Result<PathBuf> {
     let cfg = leonida_core::Config::load()?;
     Ok(cfg.cache_subdir("shaders")?.with_file_name("pipelines"))
@@ -69,7 +82,7 @@ pub fn run(jobs: Option<usize>, limit: Option<usize>, again: bool, used: bool, t
     all.sort_by_key(|&n| (!early.contains(keys[n].as_str()), &keys[n]));
     all.truncate(limit.unwrap_or(usize::MAX));
     let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
-    let jobs = jobs.unwrap_or(cores * 2 / 3).max(1);
+    let jobs = jobs_with_fallback(jobs, cores * 2 / 3);
     println!(
         "{} pipelines known, {} made before ({mark}), {} bad; {} to make, {jobs} processes",
         keys.len(),
@@ -302,7 +315,10 @@ fn store_these(dir: &Path, these: &str) -> Result<()> {
     leonida_hle::known_pipelines::use_translations(cfg.cache_subdir("shaders")?);
     let mut out = std::io::stdout();
     // As many threads as the precompile has processes: what the driver's cache lost is compiled again here.
-    let threads = std::thread::available_parallelism().map_or(4, |n| n.get()) * 2 / 3;
+    let threads = jobs_with_fallback(
+        None,
+        std::thread::available_parallelism().map_or(4, |n| n.get()) * 2 / 3,
+    );
     known::store(dir, &these, threads, |n, came| {
         let told = match came {
             None => writeln!(out, "at {n}"),
