@@ -55,8 +55,9 @@
 # -StreamlineDir   the folder with sl.interposer.dll (frame generation), if not nvidia-sdk\Streamline\bin\x64
 # -NoPrecompile    skip shader translation and pipeline warming before starting
 # -PrecompileUsed  translate all shaders and warm only the pipelines earlier runs drew with
-# -PrecompileAll   translate all shaders and warm every pipeline recorded in earlier runs (the default).
-#                  The first full warm-up can take an hour or more and use gigabytes of driver cache.
+# -PrecompileAll   warm every recorded pipeline, even on a low-memory PC.
+#                  This is the default above 24 GB of RAM; below that, only earlier-drawn pipelines are warmed.
+#                  Full warm-up can take an hour or more and use several GB of system RAM and driver cache.
 # -Log             the layer's log goes to a file in %LOCALAPPDATA%\Leonida\logs instead of this window
 # -Capture         F9 in the game saves that frame and the pictures it drew, in %LOCALAPPDATA%\Leonida\captures
 # -WindowsBarMB    maximum MiB of title memory windows in CPU-mapped VRAM, which needs resizable BAR (by default
@@ -812,7 +813,16 @@ $settings.LEONIDA_MENU_SMOOTH_MOTION = if ($smooth) { '1' } else { '0' }
 $settings.LEONIDA_MENU_CONSOLE = $console
 $settings.LEONIDA_MENU_FILE = $menuFile
 $settings.LEONIDA_MENU_PLAY = $MyInvocation.MyCommand.Path
-$precompileUsedOnly = if ($PSBoundParameters.ContainsKey('PrecompileAll')) { -not $PrecompileAll } else { $PrecompileUsed }
+# Full pipeline warming can use several GB of host RAM. Keep the 16 GB class from adding that peak
+# during launch: below 24 GB physical RAM, warm only pipelines seen on earlier runs. First-seen pipelines can still
+# compile during play. -PrecompileAll forces the full warm-up; -PrecompileUsed always requests the smaller one.
+$ramBytes = 0
+try { $ramBytes = [uint64](Get-CimInstance Win32_ComputerSystem -ErrorAction Stop).TotalPhysicalMemory } catch { }
+$lowRam = $ramBytes -gt 0 -and $ramBytes -lt 24GB
+$precompileUsedOnly = if ($PSBoundParameters.ContainsKey('PrecompileAll')) { -not $PrecompileAll } else { $PrecompileUsed -or $lowRam }
+if ($lowRam -and -not $PrecompileUsed -and -not $PSBoundParameters.ContainsKey('PrecompileAll') -and -not $NoPrecompile) {
+    Write-Host "$([math]::Round($ramBytes / 1GB, 0)) GB of system RAM: using the smaller shader warm-up; -PrecompileAll forces the full warm-up."
+}
 $again = @("-Exe '$($Exe -replace "'", "''")'", "-Build $Build")
 foreach ($s in 'NoSmoothMotion', 'MotionBlur', 'NoDlss', 'NoFrameGen', 'SeriesX', 'Quality', 'RayTracing', 'HardwareRT', 'FsrFrameGen', 'NoPrecompile', 'Log', 'Capture', 'Fullscreen') {
     if ($PSBoundParameters[$s]) { $again += "-$s" }
